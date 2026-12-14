@@ -1,5 +1,6 @@
 package com.segment.analytics.kotlin.core.compat
 
+import com.segment.analytics.kotlin.core.AnonymousIdGenerator
 import com.segment.analytics.kotlin.core.Configuration
 import com.segment.analytics.kotlin.core.RequestFactory
 
@@ -34,6 +35,8 @@ class ConfigurationBuilder (writeKey: String) {
     fun setCdnHost(cdnHost: String) = apply { configuration.cdnHost = cdnHost}
 
     fun setRequestFactory(requestFactory: RequestFactory) = apply { configuration.requestFactory = requestFactory }
+
+    fun setAnonymousIdGenerator(anonymousIdGenerator: AnonymousIdGenerator) = apply { configuration.anonymousIdGenerator = anonymousIdGenerator }
 
     fun build() = configuration
 }

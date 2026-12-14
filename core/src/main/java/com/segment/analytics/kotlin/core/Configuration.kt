@@ -23,6 +23,7 @@ import sovran.kotlin.Store
  * @property autoAddSegmentDestination automatically add SegmentDestination plugin, defaults to `true`
  * @property apiHost set a default apiHost to which Segment sends events, defaults to `api.segment.io/v1`
  * @property httpConfig HTTP retry configuration for rate limiting and exponential backoff, defaults to `null` (legacy mode)
+ * @property anonymousIdGenerator generates the anonymousId when none is stored and on `reset()`, defaults to `null` (a random UUID)
  */
 data class Configuration(
     val writeKey: String,
@@ -41,7 +42,8 @@ data class Configuration(
     var cdnHost: String = DEFAULT_CDN_HOST,
     var requestFactory: RequestFactory = RequestFactory(),
     var errorHandler: ErrorHandler? = null,
-    var httpConfig: HttpConfig? = null
+    var httpConfig: HttpConfig? = null,
+    var anonymousIdGenerator: AnonymousIdGenerator? = null
 ) {
     fun isValid(): Boolean {
         return writeKey.isNotBlank() && application != null

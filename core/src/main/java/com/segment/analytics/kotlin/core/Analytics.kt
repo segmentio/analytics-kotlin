@@ -48,7 +48,7 @@ open class Analytics protected constructor(
         configuration.storageProvider.createStorage(this, configuration.application!!)
     }
 
-    internal var userInfo: UserInfo = UserInfo.defaultState(storage)
+    internal var userInfo: UserInfo = UserInfo.defaultState(storage, configuration.anonymousIdGenerator)
 
     var enabled = true
         set(value) {
@@ -583,7 +583,7 @@ open class Analytics protected constructor(
      * user logs out
      */
     fun reset() {
-        val newAnonymousId = UUID.randomUUID().toString()
+        val newAnonymousId = configuration.anonymousIdGenerator?.newAnonymousId() ?: UUID.randomUUID().toString()
         userInfo = UserInfo(newAnonymousId, null, null)
 
         analyticsScope.launch(analyticsDispatcher) {

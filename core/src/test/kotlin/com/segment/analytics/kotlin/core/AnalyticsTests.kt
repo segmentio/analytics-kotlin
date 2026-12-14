@@ -829,6 +829,44 @@ class AnalyticsTests {
                 assertEquals(analytics.storage.read(Storage.Constants.Traits), null)
                 verify { plugin.reset() }
             }
+
+            @Test
+            fun `reset() takes the anonymousId from the configured generator and the next identify sets the user again`() = runTest  {
+                clearPersistentStorage()
+                val config = Configuration(
+                    writeKey = "123",
+                    application = "Test",
+                    autoAddSegmentDestination = false,
+                    anonymousIdGenerator = { "installation-anonymous-id" }
+                )
+                val analytics = testAnalytics(config, testScope, testDispatcher)
+                val events = mutableListOf<BaseEvent>()
+                analytics.add(object : Plugin {
+                    override val type = Plugin.Type.After
+                    override lateinit var analytics: Analytics
+                    override fun execute(event: BaseEvent): BaseEvent = event.also { events.add(it) }
+                })
+                assertEquals("installation-anonymous-id", analytics.anonymousId())
+
+                analytics.identify("oldUserId")
+                analytics.reset()
+                analytics.track("After logout")
+
+                assertEquals(null, analytics.userId())
+                assertEquals("installation-anonymous-id", analytics.anonymousId())
+                assertEquals("installation-anonymous-id", analytics.storage.read(Storage.Constants.AnonymousId))
+                val afterLogout = events.last()
+                assertEquals(null, afterLogout.userId.takeIf { it.isNotEmpty() })
+                assertEquals("installation-anonymous-id", afterLogout.anonymousId)
+
+                analytics.identify("newUserId")
+                analytics.track("After login")
+
+                assertEquals("newUserId", analytics.userId())
+                val afterLogin = events.last()
+                assertEquals("newUserId", afterLogin.userId)
+                assertEquals("installation-anonymous-id", afterLogin.anonymousId)
+            }
         }
 
         @Nested
