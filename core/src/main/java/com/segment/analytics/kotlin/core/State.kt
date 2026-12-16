@@ -203,14 +203,16 @@ data class UserInfo(
 ) : State {
 
     companion object {
-        fun defaultState(storage: Storage): UserInfo {
+        fun defaultState(storage: Storage, anonymousIdGenerator: AnonymousIdGenerator? = null): UserInfo {
             val userId: String? = storage.read(Storage.Constants.UserId)
             val traits: JsonObject? =
                 Json.decodeFromString(
                     storage.read(Storage.Constants.Traits) ?: "{}"
                 )
             val anonymousId: String =
-                storage.read(Storage.Constants.AnonymousId) ?: UUID.randomUUID().toString()
+                storage.read(Storage.Constants.AnonymousId)
+                    ?: anonymousIdGenerator?.newAnonymousId()
+                    ?: UUID.randomUUID().toString()
 
             return UserInfo(anonymousId, userId, traits)
         }
