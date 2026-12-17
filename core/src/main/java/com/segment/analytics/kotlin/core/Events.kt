@@ -81,14 +81,11 @@ sealed class BaseEvent {
         internal const val ALL_INTEGRATIONS_KEY = "All"
     }
 
-    internal fun applyBaseData(enrichment: EnrichmentClosure?) {
+    internal fun applyBaseData(enrichment: EnrichmentClosure?, userInfo: UserInfo) {
         this.enrichment = enrichment
         this.timestamp = SegmentInstant.now()
         this.context = emptyJsonObject
         this.messageId = UUID.randomUUID().toString()
-    }
-
-    internal fun applyBaseEventData(userInfo: UserInfo) {
         this.anonymousId = userInfo.anonymousId
         this.integrations = emptyJsonObject
 
