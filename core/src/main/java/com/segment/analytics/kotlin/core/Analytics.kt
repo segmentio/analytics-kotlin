@@ -8,19 +8,19 @@ import com.segment.analytics.kotlin.core.platform.Timeline
 import com.segment.analytics.kotlin.core.platform.plugins.ContextPlugin
 import com.segment.analytics.kotlin.core.platform.plugins.SegmentDestination
 import com.segment.analytics.kotlin.core.platform.plugins.StartupQueue
-import com.segment.analytics.kotlin.core.platform.plugins.UserInfoPlugin
 import com.segment.analytics.kotlin.core.platform.plugins.logger.*
 import com.segment.analytics.kotlin.core.utilities.JsonAnySerializer
 import kotlinx.coroutines.*
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.*
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.Json.Default.decodeFromJsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
+import sovran.kotlin.Action
 import sovran.kotlin.Store
 import sovran.kotlin.Subscriber
-import java.util.*
 import java.util.concurrent.Executors
 import kotlin.reflect.KClass
 
@@ -48,7 +48,11 @@ open class Analytics protected constructor(
         configuration.storageProvider.createStorage(this, configuration.application!!)
     }
 
+    @Volatile
     internal var userInfo: UserInfo = UserInfo.defaultState(storage)
+
+    // Calls can arrive before build() has provided the initial identity to the store.
+    private val identityMutex = Mutex(locked = true)
 
     var enabled = true
         set(value) {
@@ -113,7 +117,6 @@ open class Analytics protected constructor(
         // because startup queue doesn't depend on a state, we can add it first
         add(StartupQueue())
         add(ContextPlugin())
-        add(UserInfoPlugin())
 
         Telemetry.increment(Telemetry.INVOKE_METRIC) {
             it["message"] = "configured"
@@ -125,10 +128,12 @@ open class Analytics protected constructor(
         }
 
         // Setup store
+        val initialUser = userInfo
         analyticsScope.launch(analyticsDispatcher) {
             store.also {
                 // load memory with initial value
-                it.provide(userInfo)
+                it.provide(initialUser)
+                identityMutex.unlock()
                 it.provide(System.defaultState(configuration, storage))
 
                 // subscribe to store after state is provided
@@ -219,11 +224,8 @@ open class Analytics protected constructor(
      */
     @JvmOverloads
     fun identify(userId: String, traits: JsonObject = emptyJsonObject, enrichment: EnrichmentClosure? = null) {
-        analyticsScope.launch(analyticsDispatcher) {
-            store.dispatch(UserInfo.SetUserIdAndTraitsAction(userId, traits), UserInfo::class)
-        }
         val event = IdentifyEvent(userId = userId, traits = traits)
-        process(event, enrichment)
+        process(event, enrichment, UserInfo.SetUserIdAndTraitsAction(userId, traits))
     }
 
     /**
@@ -293,14 +295,7 @@ open class Analytics protected constructor(
      */
     @JvmOverloads
     fun identify(traits: JsonObject = emptyJsonObject, enrichment: EnrichmentClosure? = null) {
-        analyticsScope.launch(analyticsDispatcher) {
-            store.dispatch(UserInfo.SetTraitsAction(traits), UserInfo::class)
-        }
-        val event = IdentifyEvent(
-            userId = "", // using "" for userId, which will get filled down the pipe
-            traits = traits
-        )
-        process(event, enrichment)
+        process(IdentifyEvent("", traits), enrichment, UserInfo.SetTraitsAction(traits))
     }
 
     /**
@@ -493,31 +488,46 @@ open class Analytics protected constructor(
      * @see <a href="https://segment.com/docs/tracking-api/alias/">Alias Documentation</a>
      */
     fun alias(newId: String, enrichment: EnrichmentClosure? = null) {
-        analyticsScope.launch(analyticsDispatcher) {
-            val curUserInfo = store.currentState(UserInfo::class)
-            if (curUserInfo != null) {
-                val event = AliasEvent(
-                    userId = newId,
-                    previousId = curUserInfo.userId ?: curUserInfo.anonymousId
-                )
-                launch {
-                    store.dispatch(UserInfo.SetUserIdAction(newId), UserInfo::class)
-                }
-                process(event, enrichment)
-            } else {
-                log("failed to fetch current UserInfo state")
-            }
-        }
+        process(AliasEvent(newId, ""), enrichment, UserInfo.SetUserIdAction(newId))
     }
 
     fun process(event: BaseEvent, enrichment: EnrichmentClosure? = null) {
+        process(event, enrichment, null)
+    }
+
+    // Update the synchronous getters and join the store queue in the same order. Entering
+    // the FIFO mutex before dispatch prevents a later track from overtaking identify/reset.
+    @Synchronized
+    private fun withIdentity(action: Action<UserInfo>?, block: (UserInfo) -> Unit) {
+        if (action != null) userInfo = action.reduce(userInfo)
+        analyticsScope.launch(analyticsDispatcher, start = CoroutineStart.UNDISPATCHED) {
+            val previous = identityMutex.withLock {
+                val current = checkNotNull(store.currentState(UserInfo::class))
+                if (action != null) store.dispatch(action, UserInfo::class)
+                current
+            }
+            block(previous)
+        }
+    }
+
+    private fun process(event: BaseEvent, enrichment: EnrichmentClosure?, action: Action<UserInfo>?) {
+        val send = enabled
+        if (!send && action == null) return
+        if (send) event.applyBaseData(enrichment)
+        withIdentity(action) { current ->
+            if (!send) return@withIdentity
+            event.applyBaseEventData(current)
+            if (event is AliasEvent && action != null) {
+                event.previousId = current.userId ?: current.anonymousId
+            }
+            processPrepared(event)
+        }
+    }
+
+    // Startup replay must keep the event's original identity, timestamp and message ID.
+    internal fun processPrepared(event: BaseEvent) {
         if (!enabled) return
-
-        event.applyBaseData(enrichment)
-
-        log("applying base attributes on ${Thread.currentThread().name}")
         analyticsScope.launch(analyticsDispatcher) {
-            event.applyBaseEventData(store)
             log("processing event on ${Thread.currentThread().name}")
             timeline.process(event)
         }
@@ -583,13 +593,11 @@ open class Analytics protected constructor(
      * user logs out
      */
     fun reset() {
-        val newAnonymousId = UUID.randomUUID().toString()
-        userInfo = UserInfo(newAnonymousId, null, null)
-
-        analyticsScope.launch(analyticsDispatcher) {
-            store.dispatch(UserInfo.ResetAction(newAnonymousId), UserInfo::class)
-            timeline.applyClosure {
-                (it as? EventPlugin)?.reset()
+        withIdentity(UserInfo.ResetAction()) {
+            analyticsScope.launch(analyticsDispatcher) {
+                timeline.applyClosure {
+                    (it as? EventPlugin)?.reset()
+                }
             }
         }
     }

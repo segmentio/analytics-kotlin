@@ -5,7 +5,6 @@ import kotlinx.serialization.DeserializationStrategy
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.*
-import sovran.kotlin.Store
 import java.util.*
 
 typealias AnalyticsContext = JsonObject
@@ -89,9 +88,7 @@ sealed class BaseEvent {
         this.messageId = UUID.randomUUID().toString()
     }
 
-    internal suspend fun applyBaseEventData(store: Store) {
-        val userInfo = store.currentState(UserInfo::class) ?: return
-
+    internal fun applyBaseEventData(userInfo: UserInfo) {
         this.anonymousId = userInfo.anonymousId
         this.integrations = emptyJsonObject
 

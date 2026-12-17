@@ -5,7 +5,7 @@ import com.segment.analytics.kotlin.core.platform.Plugin
 
 /**
  * Analytics plugin used to populate events with basic UserInfo data.
- * Auto-added to analytics client on construction
+ * Analytics now binds identity before the timeline, so this plugin is no longer auto-added.
  */
 class UserInfoPlugin : Plugin {
 
